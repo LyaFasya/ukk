@@ -7,7 +7,7 @@ app.use(express.json())
 
 app.get("/", authorize, checkRole(["admin_stan","siswa"]), menu_diskonController.getAllmenu_diskon)
 app.post("/", authorize, checkRole(["admin_stan"]), menu_diskonController.addmenu_diskon)
-app.post("/:keyword", authorize, checkRole(["admin_stan","siswa"]), menu_diskonController.findmenu_diskon)
+// app.post("/:keyword", authorize, checkRole(["admin_stan","siswa"]), menu_diskonController.findmenu_diskon)
 app.put("/:id", authorize, checkRole(["admin_stan"]), menu_diskonController.updatemenu_diskon)
 app.delete("/:id", authorize, checkRole(["admin_stan"]), menu_diskonController.deletemenu_diskon)
 

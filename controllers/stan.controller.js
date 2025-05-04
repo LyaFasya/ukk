@@ -2,6 +2,9 @@ const stanModel = require(`../models/index`).stan
 const userModel = require(`../models/index`).users
 const md5 = require(`md5`)
 
+const jwt = require("jsonwebtoken");
+const secret = process.env.JWT_SECRET;
+
 /** load Operation from  Sequelize  */
 const Op = require(`sequelize`).Op
 exports.getAllstan = async (request, response) => {
@@ -14,24 +17,24 @@ exports.getAllstan = async (request, response) => {
     })
 }
 
-exports.findstan = async (request, response) => {
-    let keyword = request.params.keyword
+// exports.findstan = async (request, response) => {
+//     let keyword = request.params.keyword
 
-    let stans = await stanModel.findAll({
-        where: {
-            [Op.or]: [
-                { id: { [Op.substring]: keyword } },
-                { nama_stan: { [Op.substring]: keyword } },
-                { role: { [Op.substring]: keyword } }
-            ]
-        }
-    })
-    return response.json({
-        success: true,
-        data: stans,
-        message: `All stans have been loaded`
-    })
-}
+//     let stans = await stanModel.findAll({
+//         where: {
+//             [Op.or]: [
+//                 { id: { [Op.substring]: keyword } },
+//                 { nama_stan: { [Op.substring]: keyword } },
+//                 { role: { [Op.substring]: keyword } }
+//             ]
+//         }
+//     })
+//     return response.json({
+//         success: true,
+//         data: stans,
+//         message: `All stans have been loaded`
+//     })
+// }
 
 exports.addstan = async (request, response) => {
     try {
@@ -85,10 +88,28 @@ exports.addstan = async (request, response) => {
 
 exports.updatestan = async (request, response) => {
     try {
+        const token = request.headers.authorization?.split(" ")[1];
+        if (!token) {
+            return response.status(401).json({
+                success: false,
+                message: "Token tidak tersedia",
+            });
+        }
+
+        const decoded = jwt.verify(token, secret);
+        const loggedInUserId = decoded.id;
+        const role = decoded.role;
+
+        if (role !== "admin_stan") {
+            return response.status(403).json({
+                success: false,
+                message: "Hanya user dengan role 'stan' yang dapat mengubah data stan",
+            });
+        }
+
         const id = request.params.id;
 
-        // Cari data stan berdasarkan ID
-        const stan = await stanModel.findOne({ where: { id: id } });
+        const stan = await stanModel.findOne({ where: { id } });
 
         if (!stan) {
             return response.status(404).json({
@@ -97,17 +118,15 @@ exports.updatestan = async (request, response) => {
             });
         }
 
-        // Cek apakah user mencoba mengubah id_user
-        if (request.body.id_user && request.body.id_user != stan.id_user) {
-            return response.status(400).json({
+        if (stan.id_user !== loggedInUserId) {
+            return response.status(403).json({
                 success: false,
-                message: `id_user tidak boleh diubah`
+                message: `Anda tidak memiliki izin untuk mengubah data stan ini`
             });
         }
 
         const { nama_stan, nama_pemilik, telp } = request.body;
 
-        // Validasi: Semua field wajib diisi
         if (!nama_stan || !nama_pemilik || !telp) {
             return response.status(400).json({
                 success: false,
@@ -115,21 +134,13 @@ exports.updatestan = async (request, response) => {
             });
         }
 
-        const datastan = {
-            nama_stan,
-            nama_pemilik,
-            telp
-        };
+        const updatedData = { nama_stan, nama_pemilik, telp };
 
-        // Lakukan update
-        await stanModel.update(datastan, { where: { id: id } });
+        await stanModel.update(updatedData, { where: { id } });
 
         return response.json({
             success: true,
-            data: {
-                ...datastan,
-                id_user: stan.id_user // tetap ditampilkan
-            },
+            data: updatedData,
             message: `Data stan berhasil diperbarui`
         });
 

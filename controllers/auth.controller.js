@@ -15,20 +15,19 @@ const authenticate = async (request, response, next) => {
 
   /** if data user exists */
   if (datauser) {
-    let payload = JSON.stringify(datauser);
+    const payload = datauser.toJSON(); // ubah Sequelize instance ke plain object
     console.log(payload);
 
     /** generate token */
-    let token = jwt.sign(payload, secret);
+    const token = jwt.sign(payload, secret, { expiresIn: '24h' });
 
     /** define response */
     return response.json({
       success: true,
       logged: true,
       message: `Login Success`,
-      data: datauser,
+      data: payload,
       token: token,
-      
     });
   }
 

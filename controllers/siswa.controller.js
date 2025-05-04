@@ -30,10 +30,11 @@ exports.findSiswa = async (request, response) => {
         const siswa = await siswaModel.findAll({
             where: {
                 [Op.or]: [
+                    isNaN(Number(keyword)) ? {} : { id: Number(keyword) },
                     { nama_siswa: { [Op.substring]: keyword } },
                     { alamat: { [Op.substring]: keyword } },
-                    { telp: { [Op.substring]: keyword } },
-                    isNaN(Number(keyword)) ? {} : { id: Number(keyword) }
+                    { telp: { [Op.substring]: keyword } }
+                    
                 ]
             }
         });

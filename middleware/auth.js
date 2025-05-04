@@ -38,13 +38,17 @@ const authorize = (request, response, next) => {
 
 const checkRole = (allowedRoles) => {
   return (req, res, next) => {
-    const { role } = req.user;
+    console.log("🔐 Checking role", {
+      allowedRoles,
+      currentUserRole: req.user.role,
+      route: req.originalUrl
+    });
 
-    if (!allowedRoles.includes(role)) {
+    if (!allowedRoles.includes(req.user.role)) {
       return res.status(403).json({
         message: "Access Denied: roles tidak diperbolehkan",
         requiredRoles: allowedRoles,
-        userRole: role,
+        userRole: req.user.role,
       });
     }
 

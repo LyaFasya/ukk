@@ -1,134 +1,241 @@
 const diskonModel = require(`../models/index`).diskon
+const stanModel = require(`../models/index`).stan
 
 /** load Operation from  Sequelize  */
 const Op = require(`sequelize`).Op
+
+const jwt = require("jsonwebtoken");
+const secret = process.env.JWT_SECRET;
+
 exports.getAlldiskon = async (request, response) => {
-    /** call findAll() to get all data */
-    let diskons = await diskonModel.findAll()
-    return response.json({
-        success: true,
-        data: diskons,
-        message: `All diskons have been loaded`
-    })
-}
+    try {
+        const token = request.headers.authorization?.split(" ")[1];
+
+        if (!token) {
+            return response.status(401).json({
+                success: false,
+                message: "Token tidak tersedia",
+            });
+        }
+
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Cari stan berdasarkan user (admin stan)
+        const stan = await stanModel.findOne({ where: { id_user } });
+
+        if (!stan) {
+            return response.status(403).json({
+                success: false,
+                message: "Anda tidak memiliki akses ke data diskon",
+            });
+        }
+
+        const diskons = await diskonModel.findAll({
+            where: { id_stan: stan.id }
+        });
+
+        if (diskons.length === 0) {
+            return response.status(404).json({
+                success: false,
+                message: `Belum ada diskon yang terdaftar untuk stan '${stan.nama_stan}'`,
+            });
+        }
+
+        return response.json({
+            success: true,
+            data: diskons,
+            message: `Semua diskon untuk stan '${stan.nama_stan}' telah dimuat`,
+        });
+
+    } catch (error) {
+        return response.status(500).json({
+            success: false,
+            message: error.message,
+        });
+    }
+};
 
 exports.finddiskon = async (request, response) => {
-    try{
-    let keyword = request.params.keyword
+    try {
+        const token = request.headers.authorization?.split(" ")[1];
 
-    let diskons = await diskonModel.findAll({
-        where: {
-            [Op.or]: [
-                { id: { [Op.substring]: keyword } },
-                { nama_diskon: { [Op.substring]: keyword } },
-                { presentase_diskon: { [Op.substring]: keyword } },
-                { tanggal_awal: { [Op.substring]: keyword } },
-                { tanggal_akhir: { [Op.substring]: keyword } },
-                { id_stan: { [Op.substring]: keyword } }
-            ]
-        }
-    })
-    if (diskons.length === 0) {
-        return response.status(404).json({
-          success: false,
-          message: `No diskon found with keyword "${keyword}"`,
-        });
-      }
-  
-      /** Jika data ditemukan */
-      return response.json({ 
-        success: true,
-        data: diskons,
-        message: `All diskon have been loaded`
-      });
-    } catch (error) {
-      return response.status(500).json({
-        success: false,
-        message: `Server error: ${error.message}`,
-      });
-    }
-}
-
-
-
-exports.adddiskon = (request, response) => {
-    const { nama_diskon, presentase_diskon, tanggal_awal, tanggal_akhir, id_stan } = request.body;
-
-    // Validasi: semua field wajib diisi
-    if (!nama_diskon || !presentase_diskon || !tanggal_awal || !tanggal_akhir || !id_stan) {
-        return response.status(400).json({
-            success: false,
-            message: `Semua field (nama_diskon, presentase_diskon, tanggal_awal, tanggal_akhir, id_stan) wajib diisi`
-        });
-    }
-
-    // Validasi: presentase_diskon harus di antara 0 dan 1
-    if (isNaN(presentase_diskon) || presentase_diskon < 0 || presentase_diskon > 1) {
-        return response.status(400).json({
-            success: false,
-            message: `Presentase diskon harus berupa angka antara 0 dan 1 (contoh: 0.1 untuk 10%)`
-        });
-    }
-
-    // Validasi: tanggal_awal harus lebih kecil dari tanggal_akhir
-    const startDate = new Date(tanggal_awal);
-    const endDate = new Date(tanggal_akhir);
-    if (startDate >= endDate) {
-        return response.status(400).json({
-            success: false,
-            message: `Tanggal awal harus lebih kecil dari tanggal akhir`
-        });
-    }
-
-    // Kalau semua validasi lolos, baru buat data baru
-    let newdiskon = {
-        nama_diskon,
-        presentase_diskon,
-        tanggal_awal,
-        tanggal_akhir,
-        id_stan
-    };
-
-    diskonModel.create(newdiskon)
-        .then(result => {
-            return response.json({
-                success: true,
-                data: result,
-                message: `New diskon has been inserted`
-            });
-        })
-        .catch(error => {
-            return response.status(500).json({
+        if (!token) {
+            return response.status(401).json({
                 success: false,
-                message: error.message
+                message: "Token tidak tersedia",
             });
+        }
+
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Cari stan berdasarkan user (admin stan)
+        const stan = await stanModel.findOne({ where: { id_user } });
+
+        if (!stan) {
+            return response.status(403).json({
+                success: false,
+                message: "Anda tidak memiliki akses ke data diskon",
+            });
+        }
+
+        const keyword = request.params.keyword;
+
+        const diskons = await diskonModel.findAll({
+            where: {
+                id_stan: stan.id,
+                [Op.or]: [
+                    { id: { [Op.substring]: keyword } },
+                    { nama_diskon: { [Op.substring]: keyword } },
+                    { presentase_diskon: { [Op.substring]: keyword } },
+                    // { tanggal_awal: { [Op.substring]: keyword } },
+                    // { tanggal_akhir: { [Op.substring]: keyword } }
+                ]
+            }
         });
-}
+
+        if (diskons.length === 0) {
+            return response.status(404).json({
+                success: false,
+                message: `Tidak ada diskon ditemukan dengan keyword "${keyword}" di stan Anda`,
+            });
+        }
+
+        return response.json({
+            success: true,
+            data: diskons,
+            message: `Diskon yang sesuai dengan keyword "${keyword}" telah dimuat`,
+        });
+
+    } catch (error) {
+        return response.status(500).json({
+            success: false,
+            message: `Server error: ${error.message}`,
+        });
+    }
+};
+
+
+
+exports.adddiskon = async (request, response) => {
+    try {
+        const token = request.headers.authorization?.split(" ")[1];
+        if (!token) {
+            return response.status(401).json({
+                success: false,
+                message: "Token tidak tersedia",
+            });
+        }
+
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Temukan stan milik user
+        const stan = await stanModel.findOne({ where: { id_user } });
+        if (!stan) {
+            return response.status(403).json({
+                success: false,
+                message: "Anda tidak memiliki stan untuk menambahkan diskon",
+            });
+        }
+
+        const { nama_diskon, presentase_diskon, tanggal_awal, tanggal_akhir } = request.body;
+
+        // Validasi input
+        if (!nama_diskon || !presentase_diskon || !tanggal_awal || !tanggal_akhir) {
+            return response.status(400).json({
+                success: false,
+                message: `Field nama_diskon, presentase_diskon, tanggal_awal, dan tanggal_akhir wajib diisi`,
+            });
+        }
+
+        if (isNaN(presentase_diskon) || presentase_diskon < 0 || presentase_diskon > 0.9) {
+            return response.status(400).json({
+                success: false,
+                message: `Presentase diskon harus berupa angka antara 0 dan 1 (contoh: 0.1 untuk 10%)`,
+            });
+        }
+
+        const startDate = new Date(tanggal_awal);
+        const endDate = new Date(tanggal_akhir);
+        if (startDate >= endDate) {
+            return response.status(400).json({
+                success: false,
+                message: `Tanggal awal harus lebih kecil dari tanggal akhir`,
+            });
+        }
+
+        // Buat diskon
+        const newDiskon = await diskonModel.create({
+            nama_diskon,
+            presentase_diskon,
+            tanggal_awal,
+            tanggal_akhir,
+            id_stan: stan.id
+        });
+
+        return response.json({
+            success: true,
+            data: newDiskon,
+            message: `Diskon berhasil ditambahkan untuk stan ${stan.nama_stan}`,
+        });
+
+    } catch (error) {
+        return response.status(500).json({
+            success: false,
+            message: `Server error: ${error.message}`,
+        });
+    }
+};
 
 exports.updatediskon = async (request, response) => {
     try {
-        let id = request.params.id;
-
-        // Cek apakah diskon dengan ID itu ada
-        const existingDiskon = await diskonModel.findOne({ where: { id: id } });
-        if (!existingDiskon) {
-            return response.status(404).json({
+        const token = request.headers.authorization?.split(" ")[1];
+        if (!token) {
+            return response.status(401).json({
                 success: false,
-                message: `Diskon dengan ID ${id} tidak ditemukan`
+                message: "Token tidak tersedia"
             });
         }
 
-        const { nama_diskon, presentase_diskon, tanggal_awal, tanggal_akhir, id_stan } = request.body;
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
 
-        // Validasi semua field harus diisi
-        if (!nama_diskon || !presentase_diskon || !tanggal_awal || !tanggal_akhir || !id_stan) {
+        // Ambil stan yang login berdasarkan id_user
+        const stanData = await stanModel.findOne({ where: { id_user } });
+        if (!stanData) {
+            return response.status(403).json({
+                success: false,
+                message: "Stan tidak ditemukan atau tidak valid"
+            });
+        }
+
+        const id_stan_login = stanData.id;
+        const id = request.params.id;
+
+        // Cek apakah diskon ada dan milik stan login
+        const existingDiskon = await diskonModel.findOne({
+            where: { id: id, id_stan: id_stan_login }
+        });
+
+        if (!existingDiskon) {
+            return response.status(403).json({
+                success: false,
+                message: `Diskon dengan ID ${id} tidak ditemukan atau bukan milik stan ini`
+            });
+        }
+
+        const { nama_diskon, presentase_diskon, tanggal_awal, tanggal_akhir } = request.body;
+
+        // Validasi input
+        if (!nama_diskon || !presentase_diskon || !tanggal_awal || !tanggal_akhir) {
             return response.status(400).json({
                 success: false,
-                message: "Semua field wajib diisi: nama_diskon, presentase_diskon, tanggal_awal, tanggal_akhir, id_stan"
+                message: "Semua field wajib diisi: nama_diskon, presentase_diskon, tanggal_awal, tanggal_akhir"
             });
         }
 
-        // Validasi presentase_diskon harus antara 0 dan 1
         if (presentase_diskon < 0 || presentase_diskon > 1) {
             return response.status(400).json({
                 success: false,
@@ -136,7 +243,6 @@ exports.updatediskon = async (request, response) => {
             });
         }
 
-        // Validasi tanggal_awal harus sebelum tanggal_akhir
         const tanggalAwal = new Date(tanggal_awal);
         const tanggalAkhir = new Date(tanggal_akhir);
 
@@ -147,16 +253,16 @@ exports.updatediskon = async (request, response) => {
             });
         }
 
-        // Data yang akan diupdate
-        let datadiskon = {
+        // Update data
+        const datadiskon = {
             nama_diskon,
             presentase_diskon,
             tanggal_awal,
             tanggal_akhir,
-            id_stan
+            id_stan: id_stan_login
         };
 
-        await diskonModel.update(datadiskon, { where: { id: id } });
+        await diskonModel.update(datadiskon, { where: { id } });
 
         return response.json({
             success: true,
@@ -170,7 +276,7 @@ exports.updatediskon = async (request, response) => {
             message: error.message
         });
     }
-}
+};
 
 exports.getDiskonAktif = async (request, response) => {
     try {
@@ -205,19 +311,41 @@ exports.getDiskonAktif = async (request, response) => {
 
 exports.deletediskon = async (request, response) => {
     try {
-        let id = request.params.id;
-
-        // Cek apakah diskon dengan ID tersebut ada
-        const existingDiskon = await diskonModel.findOne({ where: { id: id } });
-        if (!existingDiskon) {
-            return response.status(404).json({
+        // Ambil token dari header Authorization
+        const token = request.headers.authorization?.split(" ")[1];
+        if (!token) {
+            return response.status(401).json({
                 success: false,
-                message: `Diskon dengan ID ${id} tidak ditemukan`
+                message: "Token tidak tersedia",
             });
         }
 
-        // Hapus data
-        await diskonModel.destroy({ where: { id: id } });
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Cari stan berdasarkan id_user
+        const dataStan = await stanModel.findOne({ where: { id_user } });
+        if (!dataStan) {
+            return response.status(403).json({
+                success: false,
+                message: "User tidak memiliki akses sebagai stan",
+            });
+        }
+
+        const id_stan = dataStan.id;
+        const id = request.params.id;
+
+        // Cek apakah diskon itu ada dan milik stan yang login
+        const existingDiskon = await diskonModel.findOne({ where: { id, id_stan } });
+        if (!existingDiskon) {
+            return response.status(404).json({
+                success: false,
+                message: `Diskon dengan ID ${id} tidak ditemukan atau bukan milik stan anda`,
+            });
+        }
+
+        // Hapus diskon
+        await diskonModel.destroy({ where: { id } });
 
         return response.json({
             success: true,
@@ -230,4 +358,4 @@ exports.deletediskon = async (request, response) => {
             message: error.message
         });
     }
-}
+};

@@ -5,15 +5,20 @@ const {authorize, checkRole} = require("../middleware/auth")
 
 app.use(express.json())
 
-app.get("/", authorize, checkRole(["admin_stan","siswa"]),  transaksiController.getAllTransaksi)
+// app.get("/", authorize, checkRole(["admin_stan","siswa"]),  transaksiController.getAllTransaksi)
+app.get("/rekapitulasi", authorize, checkRole(["admin_stan"]), transaksiController.getRekapBulanan)
+app.get("/pesan", authorize, checkRole(["admin_stan"]), transaksiController.getAllPesananByBulan)
+app.put("/:id", authorize, checkRole(["admin_stan"]), transaksiController.updateStatus)
+app.put ("/:id/cancel", authorize, checkRole(["siswa"]), transaksiController.cancelTransaksi)
+app.get("/riwayat/all", authorize, checkRole(["siswa"]), transaksiController.getAllRiwayatSiswa)
 app.get("/riwayat", authorize, checkRole(["siswa"]), transaksiController.getRiwayatSiswaBulanan)
 app.get("/:id_siswa", authorize, checkRole(["siswa"]), transaksiController.getStatusPesananBySiswa)
-app.get("/pesan", authorize, checkRole(["admin_stan"]), transaksiController.getAllPesananByBulan)
-app.get("/rekap", authorize, checkRole(["admin_stan"]), transaksiController.getRekapBulanan)
 app.get("/nota/:id", authorize, checkRole(["siswa"]),transaksiController.getNotaSiswa)
 app.post("/", authorize, checkRole(["siswa"]), transaksiController.addTransaksi)
-app.get("/:keyword", authorize, checkRole(["admin_stan","siswa"]), transaksiController.findTransaksi)
-app.put("/:id", authorize, checkRole(["admin_stan"]), transaksiController.updateStatus)
-app.delete("/:id", authorize, checkRole(["admin_stan"]), transaksiController.deleteTransaksi)
+app.get("/search/:keyword", authorize, checkRole(["admin_stan","siswa"]), transaksiController.findTransaksi)
+
+
+
+// app.delete("/:id", authorize, checkRole(["admin_stan"]), transaksiController.deleteTransaksi)
 
 module.exports = app

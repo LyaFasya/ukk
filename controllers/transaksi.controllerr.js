@@ -5,9 +5,13 @@ const PDFDocument = require('pdfkit');
 const fs = require('fs');
 const path = require(`path`)
 
+const jwt = require("jsonwebtoken");
+const secret = process.env.JWT_SECRET;
+
 // ========================= GET ALL TRANSAKSI =========================
 exports.getAllTransaksi = async (request, response) => {
     try {
+        
         let data = await transaksi.findAll({
             include: [detail_transaksi, siswa, stan]
         })
@@ -35,16 +39,116 @@ exports.getAllTransaksi = async (request, response) => {
     }
 }
 
-exports.getRiwayatSiswaBulanan = async (req, res) => {
-    try {
-        const { id_siswa, bulan, tahun } = req.query
+exports.getAllRiwayatSiswa = async (req, res) => {
+    const token = req.headers.authorization?.split(" ")[1];
 
-        // Validasi input
-        if (!id_siswa || !bulan || !tahun) {
-            return res.status(400).json({ 
+    try {
+        if (!token) {
+            return res.status(401).json({
                 success: false,
-                message: 'Parameter id_siswa, bulan, dan tahun wajib diisi'
-            })
+                message: "Token tidak ditemukan"
+            });
+        }
+
+        // Verifikasi token untuk ambil id_user
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Cek apakah user adalah siswa
+        const dataSiswa = await siswa.findOne({ where: { id_user } });
+
+        if (!dataSiswa) {
+            return res.status(403).json({
+                success: false,
+                message: "Akses ditolak. Hanya siswa yang dapat mengakses riwayat ini"
+            });
+        }
+
+        const id_siswa = dataSiswa.id;
+
+        // Ambil semua transaksi milik siswa
+        const transaksiList = await transaksi.findAll({
+            where: { id_siswa },
+            include: [
+                {
+                    model: detail_transaksi,
+                    include: [menu]
+                },
+                {
+                    model: stan
+                }
+            ],
+            order: [['tanggal', 'DESC']]
+        });
+
+        if (transaksiList.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: `Tidak ada transaksi ditemukan untuk siswa ini`
+            });
+        }
+
+        // Hitung total pengeluaran
+        let totalPengeluaran = 0;
+        const transaksiWithTotal = transaksiList.map(trx => {
+            const total = trx.detail_transaksis.reduce((sum, d) => sum + d.harga_beli * d.qty, 0);
+            totalPengeluaran += total;
+            return {
+                ...trx.toJSON(),
+                totalBelanja: total
+            };
+        });
+
+        return res.status(200).json({
+            success: true,
+            totalPengeluaran,
+            transaksiList: transaksiWithTotal
+        });
+
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json({
+            success: false,
+            message: 'Gagal mengambil semua riwayat transaksi siswa',
+            error: error.message
+        });
+    }
+}
+
+exports.getRiwayatSiswaBulanan = async (req, res) => {
+    const token = req.headers.authorization?.split(" ")[1];
+
+    try {
+        if (!token) {
+            return res.status(401).json({
+                success: false,
+                message: "Token tidak ditemukan"
+            });
+        }
+
+        // Verifikasi token untuk ambil id_user
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Cek apakah user adalah siswa
+        const dataSiswa = await siswa.findOne({ where: { id_user } });
+
+        if (!dataSiswa) {
+            return res.status(403).json({
+                success: false,
+                message: "Akses ditolak. Hanya siswa yang dapat mengakses riwayat ini"
+            });
+        }
+
+        const id_siswa = dataSiswa.id;
+        const { bulan, tahun } = req.query;
+
+        // Validasi input bulan dan tahun
+        if (!bulan || !tahun) {
+            return res.status(400).json({
+                success: false,
+                message: 'Parameter bulan dan tahun wajib diisi'
+            });
         }
 
         // Ambil transaksi
@@ -61,94 +165,163 @@ exports.getRiwayatSiswaBulanan = async (req, res) => {
             include: [
                 {
                     model: detail_transaksi,
-                    include: [menu] // Biar sekalian tau apa yang dibeli
+                    include: [menu]
                 },
                 {
-                    model: stan // Biar tahu belanja di stan mana
+                    model: stan
                 }
             ],
-            order: [['tanggal', 'ASC']] // Biar urut tanggal
-        })
+            order: [['tanggal', 'ASC']]
+        });
 
-        // Kalau tidak ada transaksi
         if (transaksiList.length === 0) {
             return res.status(404).json({
                 success: false,
-                message: `Tidak ada transaksi untuk siswa ID ${id_siswa} pada bulan ${bulan} tahun ${tahun}`
-            })
+                message: `Tidak ada transaksi untuk bulan ${bulan} tahun ${tahun}`
+            });
         }
 
-        // Hitung total pengeluaran siswa
-        let totalPengeluaran = 0
+        let totalPengeluaran = 0;
         const transaksiWithTotal = transaksiList.map(trx => {
-            const total = trx.detail_transaksis.reduce((sum, d) => sum + d.harga_beli * d.qty, 0)
-            totalPengeluaran += total
+            const total = trx.detail_transaksis.reduce((sum, d) => sum + d.harga_beli * d.qty, 0);
+            totalPengeluaran += total;
             return {
                 ...trx.toJSON(),
                 totalBelanja: total
-            }
-        })
+            };
+        });
 
-        // Response
         return res.status(200).json({
             success: true,
             totalPengeluaran,
             transaksiList: transaksiWithTotal
-        })
+        });
 
     } catch (error) {
-        console.error(error)
-        return res.status(500).json({ 
+        console.error(error);
+        return res.status(500).json({
             success: false,
-            message: 'Gagal mengambil riwayat transaksi siswa', 
-            error: error.message 
-        })
+            message: 'Gagal mengambil riwayat transaksi siswa',
+            error: error.message
+        });
     }
 }
 
 // ========================= FIND TRANSAKSI BY KEYWORD =========================
 exports.findTransaksi = async (request, response) => {
-    let keyword = request.params.keyword
-    try {
-        let data = await transaksi.findAll({
-            where: {
-                [Op.or]: [
-                    { id: { [Op.substring]: keyword } },
-                    { status: { [Op.substring]: keyword } }
-                ]
-            },
-            include: [detail_transaksi, siswa, stan]
-        })
+    const token = request.headers.authorization?.split(" ")[1];
 
+    // Verifikasi token untuk mendapatkan id_user
+    const decoded = jwt.verify(token, secret);
+    const id_user = decoded.id;
+
+    let siswaId = null;
+    let id_stan = null;
+
+    try {
+        // Cek apakah user adalah siswa
+        const dataSiswa = await siswa.findOne({ where: { id_user } });
+
+        if (dataSiswa) {
+            // Jika siswa yang login, ambil id siswa
+            siswaId = dataSiswa.dataValues.id;
+        } else {
+            // Jika bukan siswa (misalnya stan), cek di model stan
+            const dataStan = await stan.findOne({ where: { id_user } });
+            if (!dataStan) {
+                return response.status(403).json({
+                    success: false,
+                    message: "User tidak memiliki akses sebagai siswa atau stan",
+                });
+            }
+            id_stan = dataStan.id;
+        }
+
+        let keyword = request.params.keyword;
+        
+        // Cek transaksi berdasarkan stan atau siswa
+        let data = [];
+
+        if (siswaId) {
+            // Jika siswa yang login, cari transaksi berdasarkan siswaId
+            data = await transaksi.findAll({
+                where: {
+                    siswa_id: siswaId,
+                    [Op.or]: [
+                        { id: { [Op.substring]: keyword } },
+                        { status: { [Op.substring]: keyword } }
+                    ]
+                },
+                include: [detail_transaksi, siswa, stan]
+            });
+        } else if (id_stan) {
+            // Jika stan yang login, cari transaksi yang terkait dengan id_stan
+            data = await transaksi.findAll({
+                where: {
+                    id_stan, // Filter transaksi berdasarkan stan yang login
+                    [Op.or]: [
+                        { id: { [Op.substring]: keyword } },
+                        { status: { [Op.substring]: keyword } }
+                    ]
+                },
+                include: [detail_transaksi, siswa, stan]
+            });
+        }
+
+        // Jika tidak ada transaksi ditemukan
+        if (data.length === 0) {
+            return response.status(404).json({
+                success: false,
+                message: `Tidak ada transaksi yang ditemukan untuk stan atau siswa ini dengan kata kunci "${keyword}"`,
+            });
+        }
+
+        // Proses total harga transaksi
         let dataWithTotal = data.map(trx => {
             let totalHarga = trx.detail_transaksis.reduce((sum, item) => {
-                return sum + item.harga_beli * item.qty
-            }, 0)
+                return sum + item.harga_beli * item.qty;
+            }, 0);
             return {
                 ...trx.toJSON(),
                 totalHarga
-            }
-        })
+            };
+        });
 
         return response.json({
             success: true,
             data: dataWithTotal,
             message: `Matching transactions have been loaded`
-        })
+        });
     } catch (error) {
         return response.json({
             success: false,
             message: error.message
-        })
+        });
     }
-}
+};
 
 // ========================= ADD NEW TRANSAKSI =========================
 exports.addTransaksi = async (request, response) => {
+    const token = request.headers.authorization?.split(" ")[1]; // Token JWT From header
+
     const t = await transaksi.sequelize.transaction();
     try {
-        const { id_stan, id_siswa, items } = request.body;
+        const { id_stan, items } = request.body;
         const tanggal = new Date();
+
+        if (!token) {
+            return response.status(401).json({
+                success: false,
+                message: "Token tidak tersedia",
+            });
+        }
+
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Find id_siswa with that user_id
+        const dataSiswa = await siswa.findOne({ where: { id_user } });
+        const id_siswa = dataSiswa?.dataValues?.id;
 
         // Validasi siswa
         const siswaData = await siswa.findByPk(id_siswa);
@@ -167,6 +340,14 @@ exports.addTransaksi = async (request, response) => {
                 message: `Stan dengan ID ${id_stan} tidak ditemukan`,
             });
         }
+
+        // Cek apakah stan aktif (misalnya dengan atribut is_active atau status = 'aktif')
+        // if (stanData.status !== 'aktif') {
+        //     return response.status(403).json({
+        //         success: false,
+        //         message: `Stan dengan ID ${id_stan} tidak aktif atau tidak terbuka untuk transaksi`,
+        //     });
+        // }
 
         // Validasi items
         if (!Array.isArray(items) || items.length === 0) {
@@ -214,6 +395,15 @@ exports.addTransaksi = async (request, response) => {
                 });
             }
 
+            // Tambahkan validasi: menu harus dari stan yang sama
+            if (menuData.id_stan !== id_stan) {
+                await t.rollback();
+                return response.status(403).json({
+                    success: false,
+                    message: `Menu dengan ID ${item.id_menu} bukan milik stan dengan ID ${id_stan}`,
+                });
+            }
+
             const hargaAwal = menuData.harga * item.qty;
             totalHargaSebelumDiskon += hargaAwal;
 
@@ -239,7 +429,6 @@ exports.addTransaksi = async (request, response) => {
                 potongan = hargaAwal * persen;
                 hargaAkhir -= potongan;
 
-                // Simpan info diskon hanya sekali (pertama ditemukan)
                 if (!namaDiskon) {
                     namaDiskon = menuDiskon.diskon.nama_diskon;
                     presentaseDiskon = persen;
@@ -307,104 +496,218 @@ exports.addTransaksi = async (request, response) => {
 
 // ========================= UPDATE STATUS =========================
 exports.updateStatus = async (request, response) => {
-    let id = request.params.id
-    let data = { status: request.body.status }
+    const token = request.headers.authorization?.split(" ")[1];
+    if (!token) {
+        return response.status(401).json({
+            success: false,
+            message: "Token tidak tersedia"
+        });
+    }
 
     try {
-        // Cek apakah transaksi dengan ID tersebut ada
-        const existingTransaksi = await transaksi.findByPk(id)
-        if (!existingTransaksi) {
-            return response.status(404).json({
+        // Verifikasi token dan ambil id_user
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Cek apakah user adalah stan
+        const dataStan = await stan.findOne({ where: { id_user } });
+        if (!dataStan) {
+            return response.status(403).json({
                 success: false,
-                message: `Transaksi dengan ID ${id} tidak ditemukan`
-            })
+                message: "User tidak memiliki akses sebagai stan"
+            });
         }
 
-        // Lakukan update
-        await transaksi.update(data, { where: { id: id } })
+        const id_stan = dataStan.id;
+        const id = request.params.id;
+        const data = { status: request.body.status };
+
+        // Cari transaksi dan pastikan milik stan yang login
+        const existingTransaksi = await transaksi.findOne({ where: { id, id_stan } });
+        if (!existingTransaksi) {
+            return response.status(403).json({
+                success: false,
+                message: `Transaksi dengan ID ${id} tidak ditemukan atau bukan milik stan Anda`
+            });
+        }
+
+        // Proteksi jika status sudah dibatalkan
+        if (existingTransaksi.status === "dibatalkan") {
+            return response.status(400).json({
+                success: false,
+                message: "Transaksi ini sudah dibatalkan oleh siswa dan tidak bisa diubah lagi"
+            });
+        }
+
+        // Update status transaksi
+        await transaksi.update(data, { where: { id } });
 
         // Ambil data terbaru setelah update
         const updatedTransaksi = await transaksi.findOne({
-            where: { id: id },
+            where: { id },
             include: [detail_transaksi, siswa, stan]
-        })
+        });
 
         return response.json({
             success: true,
-            data: { data, updatedTransaksi },
-            message: `Transaction status has been updated`
-        })
+            data: { updatedTransaksi },
+            message: `Status transaksi berhasil diperbarui`
+        });
+
     } catch (error) {
-        return response.json({
+        return response.status(500).json({
             success: false,
             message: error.message
-        })
+        });
     }
-}
+};
 
-// ========================= DELETE TRANSAKSI =========================
-exports.deleteTransaksi = async (request, response) => {
-    let id = request.params.id
+// ========================= CANCEL TRANSAKSI =========================
+exports.cancelTransaksi = async (req, res) => {
+    const token = req.headers.authorization?.split(" ")[1];
+
     try {
-        await detail_transaksi.destroy({ where: { id_transaksi: id } })
-        await transaksi.destroy({ where: { id: id } })
-        return response.json({
+        if (!token) {
+            return res.status(401).json({
+                success: false,
+                message: "Token tidak ditemukan"
+            });
+        }
+
+        // Verifikasi token dan ambil id_user
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        // Cek apakah user adalah siswa
+        const dataSiswa = await siswa.findOne({ where: { id_user } });
+        if (!dataSiswa) {
+            return res.status(403).json({
+                success: false,
+                message: "Hanya siswa yang dapat membatalkan transaksi"
+            });
+        }
+
+        const id_siswa = dataSiswa.id;
+        const { id } = req.params;  // Ambil id_transaksi dari URL params
+
+        // Validasi jika id_transaksi tidak ditemukan
+        if (!id) {
+            return res.status(400).json({
+                success: false,
+                message: "ID transaksi tidak ditemukan"
+            });
+        }
+
+        const { alasan } = req.body;  // Ambil alasan dari request body
+
+        // Validasi alasan, harus diisi
+        if (!alasan || alasan.trim().length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Alasan pembatalan wajib diisi"
+            });
+        }
+
+        // Cari transaksi yang milik siswa dan status masih belum dikonfirm
+        const transaksiData = await transaksi.findOne({
+            where: {
+                id: id,
+                id_siswa,
+                status: "belum dikonfirm"
+            }
+        });
+
+        // Proteksi tambahan: jika status transaksi bukan "belum dikonfirm", tidak bisa dibatalkan
+        if (!transaksiData) {
+            return res.status(404).json({
+                success: false,
+                message: "Transaksi tidak ditemukan, bukan milik Anda, atau sudah dikonfirmasi"
+            });
+        }
+
+        // Update status menjadi dibatalkan dan simpan alasan_batal
+        transaksiData.status = "dibatalkan";
+        transaksiData.alasan_batal = alasan;  // Simpan alasan pembatalan
+        await transaksiData.save();
+
+        return res.status(200).json({
             success: true,
-            message: `Transaction has been deleted`
-        })
+            message: `Transaksi dengan ID ${id} berhasil dibatalkan`
+        });
+
     } catch (error) {
-        return response.json({
+        console.error(error);
+        return res.status(500).json({
             success: false,
-            message: error.message
-        })
+            message: "Gagal membatalkan transaksi",
+            error: error.message
+        });
     }
-}
+};
 
 // ========================= GET BY SISWA =========================
 exports.getRekapBulanan = async (req, res) => {
     try {
-        const { id_stan, bulan, tahun } = req.query
+        const { bulan, tahun } = req.query;
+        const id_user = req.user.id;
 
-        if (!id_stan || !bulan || !tahun) {
-            return res.status(400).json({ 
-                message: 'Parameter id_stan, bulan, dan tahun wajib diisi' 
-            })
+        // Ambil ID stan dari id_user di token
+        const dataStan = await stan.findOne({ where: { id_user } });
+        if (!dataStan) {
+            return res.status(403).json({
+                message: "Access Denied: user bukan stan yang valid",
+            });
+        }
+
+        const id_stan = dataStan.id;
+
+        if (!bulan || !tahun) {
+            return res.status(400).json({
+                message: "Parameter bulan dan tahun wajib diisi",
+            });
         }
 
         const transaksiList = await transaksi.findAll({
             where: {
                 id_stan,
+                status: { [Op.ne]: "dibatalkan" }, // Exclude transaksi dibatalkan
                 tanggal: {
                     [Op.and]: [
-                        where(fn('MONTH', col('tanggal')), bulan),
-                        where(fn('YEAR', col('tanggal')), tahun)
-                    ]
-                }
+                        where(fn("MONTH", col("tanggal")), bulan),
+                        where(fn("YEAR", col("tanggal")), tahun),
+                    ],
+                },
             },
-            include: [detail_transaksi]
-        })
+            include: [detail_transaksi],
+        });
 
         if (transaksiList.length === 0) {
             return res.status(404).json({
-                message: `Tidak ada transaksi pada bulan ${bulan} tahun ${tahun} untuk stan ID ${id_stan}`
-            })
+                message: `Tidak ada transaksi pada bulan ${bulan} tahun ${tahun} untuk stan anda`,
+            });
         }
 
-        let totalPemasukan = 0
-        let transaksiWithTotal = transaksiList.map(trx => {
-            let total = trx.detail_transaksis.reduce((sum, d) => sum + d.harga_beli * d.qty, 0)
-            totalPemasukan += total
+        let totalPemasukan = 0;
+        let transaksiWithTotal = transaksiList.map((trx) => {
+            let total = trx.detail_transaksis.reduce(
+                (sum, d) => sum + d.harga_beli * d.qty,
+                0
+            );
+            totalPemasukan += total;
             return {
                 ...trx.toJSON(),
-                totalHarga: total
-            }
-        })
+                totalHarga: total,
+            };
+        });
 
-        res.status(200).json({ totalPemasukan, transaksiList: transaksiWithTotal })
+        res.status(200).json({ totalPemasukan, transaksiList: transaksiWithTotal });
     } catch (error) {
-        res.status(500).json({ message: 'Gagal mengambil rekap transaksi', error: error.message })
+        res.status(500).json({
+            message: "Gagal mengambil rekap transaksi",
+            error: error.message,
+        });
     }
-}
+};
 
 // ========================= GET ALL PESANAN BY BULAN =========================
 exports.getAllPesananByBulan = async (req, res) => {
@@ -527,92 +830,121 @@ exports.getStatusPesananBySiswa = async (req, res) => {
     }
 }
 
+
 exports.getNotaSiswa = async (req, res) => {
     try {
-      const { id } = req.params;
-  
-      const nota = await transaksi.findOne({
-        where: { id },
-        include: [
-          { model: siswa, attributes: ['id', 'nama_siswa'] },
-          { model: stan, attributes: ['id', 'nama_stan'] },
-          {
-            model: detail_transaksi,
-            include: [{ model: menu, attributes: ['id', 'nama_menu', 'harga'] }]
-          }
-        ]
-      });
-  
-      if (!nota) {
-        return res.status(404).json({ success: false, message: 'Transaksi tidak ditemukan' });
-      }
-  
-      // Hitung total harga
-      let totalHarga = nota.detail_transaksis.reduce((sum, item) => {
-        return sum + (item.harga_beli * item.qty);
-      }, 0);
-  
-      // Cek diskon
-      const today = new Date(nota.tanggal);
-      const diskonData = await diskon.findOne({
-        where: {
-          id_stan: nota.id_stan,
-          tanggal_awal: { [Op.lte]: today },
-          tanggal_akhir: { [Op.gte]: today }
+        const { id } = req.params;
+
+        const nota = await transaksi.findOne({
+            where: { id },
+            include: [
+                { model: siswa, attributes: ['id', 'nama_siswa'] },
+                { model: stan, attributes: ['id', 'nama_stan'] },
+                {
+                    model: detail_transaksi,
+                    include: [{ model: menu, attributes: ['id', 'nama_menu', 'harga'] }]
+                }
+            ]
+        });
+
+        if (!nota) {
+            return res.status(404).json({ success: false, message: 'Transaksi tidak ditemukan' });
         }
-      });
-  
-      let presentaseDiskon = 0;
-      let namaDiskon = null;
-      let potonganDiskon = 0;
-      if (diskonData) {
-        presentaseDiskon = diskonData.presentase_diskon;
-        namaDiskon = diskonData.nama_diskon;
-        potonganDiskon = totalHarga * presentaseDiskon;
-      }
-      const totalSetelahDiskon = totalHarga - potonganDiskon;
-  
-      // Buat PDF
-      const doc = new PDFDocument();
-      const filePath = path.join(__dirname, '../nota', `nota_transaksi_${id}.pdf`);
-      doc.pipe(fs.createWriteStream(filePath));
-  
-      // Header
-      doc.fontSize(18).text('Nota Transaksi', { align: 'center' });
-      doc.moveDown();
-      doc.fontSize(12).text(`ID Transaksi: ${nota.id}`);
-      doc.text(`Tanggal     : ${nota.tanggal}`);
-      doc.text(`Nama Siswa  : ${nota.siswa.nama_siswa}`);
-      doc.text(`Stan        : ${nota.stan.nama_stan}`);
-      doc.moveDown();
-  
-      // Items
-      doc.fontSize(14).text('Detail Pembelian:');
-      nota.detail_transaksis.forEach((item, index) => {
-        const subtotal = item.qty * item.harga_beli;
-        doc.fontSize(12).text(`${index + 1}. ${item.menu.nama_menu} - ${item.qty} x ${item.harga_beli.toLocaleString()} = ${subtotal.toLocaleString()}`);
-      });
-  
-      doc.moveDown();
-      doc.fontSize(12).text(`Total Harga          : Rp ${totalHarga.toLocaleString()}`);
-      if (diskonData) {
-        doc.text(`Diskon (${namaDiskon}) : -Rp ${potonganDiskon.toLocaleString()}`);
-        doc.text(`Total Setelah Diskon : Rp ${totalSetelahDiskon.toLocaleString()}`);
-      }
-  
-      doc.end();
-  
-      // Kirim file sebagai response
-      doc.on('finish', () => {
-        res.download(filePath, `nota_transaksi_${id}.pdf`);
-      });
-  
+
+        const totalHarga = nota.detail_transaksis.reduce((sum, item) => sum + item.menu.harga * item.qty, 0);
+
+        const today = new Date(nota.tanggal);
+        const diskonData = await diskon.findOne({
+            where: {
+                id_stan: nota.id_stan,
+                tanggal_awal: { [Op.lte]: today },
+                tanggal_akhir: { [Op.gte]: today }
+            }
+        });
+
+        let presentaseDiskon = 0;
+        let namaDiskon = null;
+        let potonganDiskon = 0;
+        let keteranganDiskon = "Tidak ada diskon yang berlaku";
+
+        if (diskonData) {
+            presentaseDiskon = diskonData.presentase_diskon;
+            namaDiskon = diskonData.nama_diskon;
+            potonganDiskon = totalHarga * presentaseDiskon;
+            keteranganDiskon = `Diskon '${namaDiskon}'\nsebesar ${presentaseDiskon * 100}%`;
+        }
+
+        const totalSetelahDiskon = totalHarga - potonganDiskon;
+
+        const barisTetap = 16;
+        const barisDetail = nota.detail_transaksis.length;
+        const totalBaris = barisTetap + barisDetail;
+        const tinggiPerBaris = 40;
+        const tinggiKertas = totalBaris * tinggiPerBaris;
+
+        const doc = new PDFDocument({
+            size: [700, tinggiKertas],
+            margin: 30
+        });
+
+        // Simpan ke file
+        const filename = `nota_${nota.id}.pdf`;
+        const folderPath = path.join(__dirname, '../nota');
+        const filePath = path.join(folderPath, filename);
+
+        // Buat folder jika belum ada
+        if (!fs.existsSync(folderPath)) {
+            fs.mkdirSync(folderPath, { recursive: true });
+        }
+
+        const fileStream = fs.createWriteStream(filePath);
+
+        // Pipe ke file dan response sekaligus
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename=${filename}`);
+        doc.pipe(res);
+        doc.pipe(fileStream);
+
+        doc.font('Courier').fontSize(21);
+        doc.text(nota.stan.nama_stan.toUpperCase(), { align: 'center' });
+        doc.text('==============================', { align: 'center' }).moveDown(0.3);
+        doc.text(`No    : ${nota.id}`);
+        doc.text(`Tgl   : ${new Date(nota.tanggal).toLocaleString('id-ID')}`);
+        doc.text(`Siswa : ${nota.siswa.nama_siswa}`);
+        doc.text('-------------------------------------------------');
+        doc.text('No  Nama          QTY        Harga         Total');
+        doc.text('-------------------------------------------------');
+
+        nota.detail_transaksis.forEach((item, idx) => {
+            const no = String(idx + 1).padEnd(3);
+            const nama = item.menu.nama_menu.slice(0, 13).padEnd(13);
+            const qty = String(item.qty).padStart(2);
+            const harga = item.menu.harga.toLocaleString('id-ID').padStart(13);
+            const subtotal = (item.qty * item.menu.harga).toLocaleString('id-ID').padStart(13);
+            doc.text(`${no} ${nama} ${qty}  ${harga} ${subtotal}`);
+        });
+
+        doc.text('-------------------------------------------------');
+        doc.text(`                             Subtotal : Rp ${totalHarga.toLocaleString('id-ID').padStart(2)}`);
+        if (presentaseDiskon > 0) {
+            doc.text(`                             Potongan : -Rp ${potonganDiskon.toLocaleString('id-ID').padStart(2)}`);
+            doc.text(`                          Total Harga : Rp ${totalSetelahDiskon.toLocaleString('id-ID').padStart(2)}`);
+        } else {
+            doc.text(`                               Diskon : Tidak ada`.padStart(12));
+        }
+        doc.text('-------------------------------------------------');
+        doc.text(" ");
+        doc.text(keteranganDiskon, { align: 'center' }).moveDown(0.3);
+        doc.text('Terima Kasih', { align: 'center' });
+
+        doc.end();
+
     } catch (error) {
-      console.error(error);
-      res.status(500).json({
-        success: false,
-        message: 'Gagal mengambil nota transaksi',
-        error: error.message
-      });
+        console.error(error);
+        res.status(500).json({
+            success: false,
+            message: 'Gagal mengambil nota transaksi',
+            error: error.message
+        });
     }
-  };
+};

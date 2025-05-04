@@ -1,4 +1,5 @@
 const express = require(`express`)
+require('dotenv').config();
 
 /** create object that instances of express */
 const app = express()

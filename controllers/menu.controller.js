@@ -5,262 +5,412 @@ const path = require(`path`)
 const fs = require(`fs`)
 const upload = require('./upload-foto').single(`foto`)
 
+const jwt = require("jsonwebtoken");
+const secret = process.env.JWT_SECRET;
 
 exports.getAllMenu = async (request, response) => {
   try {
-      // Ambil menu lengkap dengan relasi stan
-      const menus = await menuModel.findAll({
-          include: [
-              {
-                  model: stanModel,
-                  attributes: ['id', 'nama_stan']
-              }
-          ]
-      });
+    // Ambil token dari header
+    const token = request.headers.authorization?.split(" ")[1];
+    if (!token) {
+      return response.status(401).json({ success: false, message: "Token tidak ditemukan" });
+    }
 
-      // Kelompokkan berdasarkan id_stan
-      const groupedMenus = {};
+    // Decode token dan ambil id_user
+    const decoded = jwt.verify(token, secret);
+    const id_user = decoded.id;
 
-      menus.forEach(menu => {
-          const stanId = menu.id_stan;
-          const stanName = menu.stan?.nama_stan || 'Unknown Stan';
+    // Cari stan yang terkait dengan user ini
+    const dataStan = await stanModel.findOne({ where: { id_user } });
+    if (!dataStan) {
+      return response.status(404).json({ success: false, message: "Stan tidak ditemukan untuk user ini" });
+    }
 
-          if (!groupedMenus[stanId]) {
-              groupedMenus[stanId] = {
-                  id_stan: stanId,
-                  nama_stan: stanName,
-                  menus: []
-              };
-          }
+    const id_stan = dataStan.id;
 
-          groupedMenus[stanId].menus.push(menu);
-      });
+    // Ambil menu hanya untuk stan terkait
+    const menus = await menuModel.findAll({
+      where: { id_stan },
+      include: [
+        {
+          model: stanModel,
+          attributes: ['id', 'nama_stan']
+        }
+      ]
+    });
 
-      return response.json({
-          success: true,
-          data: Object.values(groupedMenus), // ubah dari objek ke array
-          message: `All menus grouped by id_stan with stan names have been loaded`
-      });
+    return response.json({
+      success: true,
+      data: [{
+        id_stan,
+        nama_stan: menus[0]?.stan?.nama_stan || dataStan.nama_stan || 'Unknown Stan',
+        menus
+      }],
+      message: `Menus for the stan have been loaded`
+    });
+
   } catch (error) {
-      return response.status(500).json({
-          success: false,
-          message: error.message
-      });
+    return response.status(500).json({
+      success: false,
+      message: error.message
+    });
   }
-}
+};
 
 exports.getMenubyid = async (request, response) => {
-    try {
-      /** Mengambil id dari parameter */
-      let id = request.params.id;
-  
-      /** Mencari data menu berdasarkan id */
-      let menu = await menuModel.findOne({
-        where: {
-          id: id,
-        },
-      });
-  
-      /** Jika data tidak ditemukan */
-      if (!menu) {
-        return response.status(404).json({
-          success: false,
-          message: `Menu with id ${id} not found`,
-        });
-      }
-  
-      /** Jika data ditemukan */
-      return response.json({
-        success: true,
-        data: menu,
-        message: `Menu has been retrieved`,
-      });
-    } catch (error) {
-      return response.status(500).json({
+  try {
+    const token = request.headers.authorization?.split(" ")[1];
+    if (!token) {
+      return response.status(401).json({ success: false, message: "Token tidak ditemukan" });
+    }
+
+    const decoded = jwt.verify(token, secret);
+    const id_user = decoded.id;
+
+    // Ambil data stan berdasarkan user
+    const dataStan = await stanModel.findOne({ where: { id_user } });
+    if (!dataStan) {
+      return response.status(404).json({ success: false, message: "Stan tidak ditemukan untuk user ini" });
+    }
+
+    const id_stan = dataStan.id;
+
+    // Ambil id menu dari parameter
+    const id = request.params.id;
+
+    // Cari menu berdasarkan id dan pastikan milik stan yang sama
+    const menu = await menuModel.findOne({
+      where: {
+        id,
+        id_stan, // Pastikan hanya menu dari stan user ini
+      },
+    });
+
+    if (!menu) {
+      return response.status(404).json({
         success: false,
-        message: `Server error: ${error.message}`,
+        message: `Menu dengan id ${id} tidak ditemukan atau bukan milik stan anda`,
       });
     }
-  };
+
+    return response.json({
+      success: true,
+      data: menu,
+      message: `Menu berhasil diambil`,
+    });
+
+  } catch (error) {
+    return response.status(500).json({
+      success: false,
+      message: `Server error: ${error.message}`,
+    });
+  }
+};
   
 
-  exports.findMenu = async (request, response) => {
-    try {
-      /** Mengambil keyword dari parameter */
-      let keyword = request.params.keyword;
-  
-      /** Mencari data menu berdasarkan keyword */
-      let menu = await menuModel.findAll({
-        where: {
-          [Op.or]: [
-            { nama_menu: { [Op.substring]: keyword } },
-            { jenis: { [Op.substring]: keyword } },
-            { harga: { [Op.substring]: keyword } }
-          ]
-        }
-      });
-  
-      /** Jika tidak ada data yang ditemukan */
-      if (menu.length === 0) {
-        return response.status(404).json({
-          success: false,
-          message: `No menus found with keyword "${keyword}"`,
-        });
+exports.findMenu = async (request, response) => {
+  try {
+    const token = request.headers.authorization?.split(" ")[1];
+    if (!token) {
+      return response.status(401).json({ success: false, message: "Token tidak ditemukan" });
+    }
+
+    const decoded = jwt.verify(token, secret);
+    const id_user = decoded.id;
+
+    // Temukan stan milik user
+    const dataStan = await stanModel.findOne({ where: { id_user } });
+    if (!dataStan) {
+      return response.status(404).json({ success: false, message: "Stan tidak ditemukan untuk user ini" });
+    }
+
+    const id_stan = dataStan.id;
+    const keyword = request.params.keyword;
+
+    // Cari menu berdasarkan keyword dan id_stan
+    const menu = await menuModel.findAll({
+      where: {
+        id_stan,
+        [Op.or]: [
+          { nama_menu: { [Op.substring]: keyword } },
+          { jenis: { [Op.substring]: keyword } },
+          { harga: { [Op.substring]: keyword } }
+        ]
       }
-  
-      /** Jika data ditemukan */
-      return response.json({ 
-        success: true,
-        data: menu,
-        message: `All menus have been loaded`
-      });
-    } catch (error) {
-      return response.status(500).json({
+    });
+
+    if (menu.length === 0) {
+      return response.status(404).json({
         success: false,
-        message: `Server error: ${error.message}`,
+        message: `Menu tidak ditemukan atau bukan milik stan Anda`
       });
     }
-  };
+
+    return response.json({
+      success: true,
+      data: menu,
+      message: `Menu yang cocok dengan keyword '${keyword}' berhasil diambil`,
+    });
+
+  } catch (error) {
+    return response.status(500).json({
+      success: false,
+      message: `Server error: ${error.message}`,
+    });
+  }
+};
   
 
-  exports.addMenu = (request, response) => {
-    upload(request, response, async error => {
-        try {
-            if (error) {
-                return response.status(400).json({ 
-                    success: false, 
-                    message: error.message || "Upload error" 
-                })
-            }
+exports.addMenu = (request, response) => {
+  upload(request, response, async error => {
+    try {
+      if (error) {
+        return response.status(400).json({
+          success: false,
+          message: error.message || "Upload error"
+        });
+      }
 
-            if (!request.file) {
-                return response.status(400).json({ 
-                    success: false, 
-                    message: `Tidak ada file yang diupload` 
-                })
-            }
+      if (!request.file) {
+        return response.status(400).json({
+          success: false,
+          message: `Tidak ada file yang diupload`
+        });
+      }
 
-            const { nama_menu, harga, jenis, deskripsi, id_stan } = request.body
+      const token = request.headers.authorization?.split(" ")[1];
+      if (!token) {
+        // Hapus file jika tidak ada token
+        fs.unlinkSync(path.join(__dirname, '../foto-menu', request.file.filename));
+        return response.status(401).json({
+          success: false,
+          message: "Token tidak ditemukan"
+        });
+      }
 
-            if (!nama_menu || !harga || !jenis || !deskripsi || !id_stan) {
-                return response.status(400).json({
-                    success: false,
-                    message: `Semua field wajib diisi`
-                })
-            }
+      const decoded = jwt.verify(token, secret);
+      const id_user = decoded.id;
 
-            let newMenu = {
-                nama_menu,
-                harga,
-                jenis,
-                foto: request.file.filename,
-                deskripsi,
-                id_stan
-            }
+      const stanData = await stanModel.findOne({ where: { id_user } });
+      if (!stanData) {
+        // Hapus file jika stan tidak ditemukan
+        fs.unlinkSync(path.join(__dirname, '../foto-menu', request.file.filename));
+        return response.status(403).json({
+          success: false,
+          message: "Stan tidak ditemukan untuk user ini"
+        });
+      }
 
-            const result = await menuModel.create(newMenu)
+      const id_stan = stanData.id;
 
-            return response.json({
-                success: true,
-                data: result,
-                message: `Menu baru berhasil ditambahkan`
-            })
+      const { nama_menu, harga, jenis, deskripsi } = request.body;
 
-        } catch (err) {
-            return response.status(500).json({
-                success: false,
-                message: err.message
-            })
+      if (!nama_menu || !harga || !jenis || !deskripsi) {
+        // Hapus file jika ada field kosong
+        fs.unlinkSync(path.join(__dirname, '../foto-menu', request.file.filename));
+        return response.status(400).json({
+          success: false,
+          message: `Semua field wajib diisi`
+        });
+      }
+
+      let newMenu = {
+        nama_menu,
+        harga,
+        jenis,
+        foto: request.file.filename,
+        deskripsi,
+        id_stan
+      };
+
+      const result = await menuModel.create(newMenu);
+
+      return response.status(201).json({
+        success: true,
+        message: `Menu baru berhasil ditambahkan`,
+        data: result
+      });
+
+    } catch (err) {
+      // Hapus file jika error lainnya
+      if (request.file) {
+        const pathGambar = path.join(__dirname, '../foto-menu', request.file.filename);
+        if (fs.existsSync(pathGambar)) {
+          fs.unlinkSync(pathGambar);
         }
-    })
-}
+      }
+
+      return response.status(500).json({
+        success: false,
+        message: err.message
+      });
+    }
+  });
+};
 
 exports.updateMenu = async (request, response) => {
   upload(request, response, async error => {
-      if (error) {
-          return response.json({ message: error.message })
+    if (error) {
+      return response.json({ message: error.message });
+    }
+
+    try {
+      const token = request.headers.authorization?.split(" ")[1];
+      if (!token) {
+        return response.status(401).json({ success: false, message: "Token tidak ditemukan" });
       }
-      try {
-          let id = request.params.id
 
-          // Cari menu berdasarkan ID
-          const selectedMenu = await menuModel.findOne({ where: { id: id } })
-          if (!selectedMenu) {
-              return response.status(404).json({
-                  success: false,
-                  message: `Menu dengan ID ${id} tidak ditemukan`
-              })
-          }
+      const decoded = jwt.verify(token, secret);
+      const id_user = decoded.id;
 
-          let menu = {
-              nama_menu: request.body.nama_menu,
-              harga: request.body.harga,
-              jenis: request.body.jenis,
-              deskripsi: request.body.deskripsi
-          }
-
-          // Kalau upload file baru (foto baru)
-          if (request.file) {
-              // Hapus foto lama
-              const oldMenuPhoto = selectedMenu.foto
-              const pathGambar = path.join(__dirname, `../foto-menu`, oldMenuPhoto)
-              if (fs.existsSync(pathGambar)) {
-                  fs.unlinkSync(pathGambar) // pakai unlinkSync biar sederhana
-              }
-
-              // Update dengan foto baru
-              menu.foto = request.file.filename
-          }
-
-          // Update menu
-          await menuModel.update(menu, { where: { id: id } })
-
-          return response.json({
-              success: true,
-              message: `Menu berhasil diupdate`,
-              data: menu
-          })
-
-      } catch (error) {
-          return response.status(500).json({
-              success: false,
-              message: error.message
-          })
+      // Cari stan yang dimiliki user
+      const stanData = await stanModel.findOne({ where: { id_user } });
+      if (!stanData) {
+        return response.status(403).json({
+          success: false,
+          message: "Stan tidak ditemukan untuk user ini"
+        });
       }
-  })
-}
+
+      const id_stan_user = stanData.id;
+      const id = request.params.id;
+
+      // Ambil menu berdasarkan ID
+      const selectedMenu = await menuModel.findOne({ where: { id } });
+
+      if (!selectedMenu) {
+        return response.status(404).json({
+          success: false,
+          message: `Menu dengan ID ${id} tidak ditemukan`
+        });
+      }
+
+      // Cek apakah menu ini milik stan yang sesuai
+      if (selectedMenu.id_stan !== id_stan_user) {
+        return response.status(403).json({
+          success: false,
+          message: `Anda tidak memiliki akses untuk mengubah menu ini`
+        });
+      }
+
+      // Data update
+      let menu = {
+        nama_menu: request.body.nama_menu,
+        harga: request.body.harga,
+        jenis: request.body.jenis,
+        deskripsi: request.body.deskripsi
+      };
+
+      // Jika ada file baru, hapus yang lama
+      if (request.file) {
+        const oldPhoto = selectedMenu.foto;
+        const pathGambar = path.join(__dirname, '../foto-menu', oldPhoto);
+        if (fs.existsSync(pathGambar)) {
+          fs.unlinkSync(pathGambar);
+        }
+
+        menu.foto = request.file.filename;
+      }
+
+      // Update menu
+      await menuModel.update(menu, { where: { id } });
+
+      // Ambil data menu yang sudah terupdate
+      const updatedMenu = await menuModel.findOne({ where: { id } });
+
+      return response.json({
+        success: true,
+        message: `Menu berhasil diupdate`,
+        data:  {
+          id: updatedMenu.id,
+          nama_menu: updatedMenu.nama_menu,
+          harga: updatedMenu.harga,
+          jenis: updatedMenu.jenis,
+          deskripsi: updatedMenu.deskripsi,
+          foto: updatedMenu.foto,
+          createdAt: updatedMenu.createdAt,
+          updatedAt: updatedMenu.updatedAt
+        }
+      });
+
+    } catch (error) {
+      return response.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+  });
+};
 
 exports.deleteMenu = async (request, response) => {
   try {
-      const id = request.params.id
+    const id = request.params.id;
 
-      // Cari menu berdasarkan ID
-      const menu = await menuModel.findOne({ where: { id: id } })
-      if (!menu) {
-          return response.status(404).json({
-              success: false,
-              message: `Menu dengan ID ${id} tidak ditemukan`
-          })
-      }
+    // Validasi awal: apakah ID menu ada di URL
+    if (!id) {
+      return response.status(400).json({
+        success: false,
+        message: "Parameter ID menu wajib disertakan di URL"
+      });
+    }
 
-      // Hapus gambar kalau ada
-      const pathGambar = path.join(__dirname, '../foto', menu.foto)
-      if (fs.existsSync(pathGambar)) {
-          fs.unlinkSync(pathGambar) // pakai unlinkSync biar lebih sederhana
-      }
+    const token = request.headers.authorization?.split(" ")[1];
+    if (!token) {
+      return response.status(401).json({
+        success: false,
+        message: "Token tidak ditemukan"
+      });
+    }
 
-      // Hapus data menu
-      await menuModel.destroy({ where: { id: id } })
+    const decoded = jwt.verify(token, secret);
+    const id_user = decoded.id;
 
-      return response.json({
-          success: true,
-          message: 'Data menu berhasil dihapus'
-      })
+    // Cari stan milik user
+    const stanData = await stanModel.findOne({ where: { id_user } });
+    if (!stanData) {
+      return response.status(403).json({
+        success: false,
+        message: "Stan tidak ditemukan untuk user ini"
+      });
+    }
+
+    const id_stan_user = stanData.id;
+
+    // Cari menu berdasarkan ID
+    const menu = await menuModel.findOne({ where: { id } });
+    if (!menu) {
+      return response.status(404).json({
+        success: false,
+        message: `Menu dengan ID ${id} tidak ditemukan`
+      });
+    }
+
+    // Cek apakah menu milik stan ini
+    if (menu.id_stan !== id_stan_user) {
+      return response.status(403).json({
+        success: false,
+        message: `Anda tidak memiliki akses untuk menghapus menu ini`
+      });
+    }
+
+    // Hapus gambar kalau ada
+    const pathGambar = path.join(__dirname, '../foto', menu.foto);
+    if (fs.existsSync(pathGambar)) {
+      fs.unlinkSync(pathGambar);
+    }
+
+    // Hapus data menu
+    await menuModel.destroy({ where: { id } });
+
+    return response.json({
+      success: true,
+      message: 'Data menu berhasil dihapus'
+    });
 
   } catch (error) {
-      return response.status(500).json({
-          success: false,
-          message: error.message
-      })
+    return response.status(500).json({
+      success: false,
+      message: error.message
+    });
   }
-}
+};

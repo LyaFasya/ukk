@@ -27,7 +27,11 @@ module.exports = (sequelize, DataTypes) => {
     id_stan: DataTypes.INTEGER,
     id_siswa: DataTypes.INTEGER,
     status: {
-      type: DataTypes.ENUM('belum dikonfirm','dimasak','diantar','sampai')
+      type: DataTypes.ENUM('belum dikonfirm','dimasak','diantar','sampai','dibatalkan')
+    },
+    alasan_batal: {
+      type: DataTypes.STRING,
+      allowNull: true // alasan_batal bisa null jika transaksi belum dibatalkan
     }
   }, {
     sequelize,
