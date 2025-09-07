@@ -1,5 +1,7 @@
 const menuModel = require(`../models/index`).menu
 const stanModel = require(`../models/index`).stan
+const menu_diskonModel = require(`../models/index`).menu_diskon
+const diskonModel = require(`../models/index`).diskon
 const Op = require(`sequelize`).Op
 const path = require(`path`)
 const fs = require(`fs`)
@@ -8,29 +10,107 @@ const upload = require('./upload-foto').single(`foto`)
 const jwt = require("jsonwebtoken");
 const secret = process.env.JWT_SECRET;
 
-exports.getAllMenu = async (request, response) => {
+exports.getAllMenuBySiswa = async (request, response) => {
   try {
-    // Ambil token dari header
+    const page = parseInt(request.query.page) || 1;
+    const size = parseInt(request.query.size) || 10;
+    const offset = (page - 1) * size;
+
+    const { count, rows: menus } = await menuModel.findAndCountAll({
+      offset,
+      limit: size,
+      include: [
+        {
+          model: stanModel,
+          attributes: ['id', 'nama_stan']
+        },
+        {
+          model: menu_diskonModel,
+          include: [
+            {
+              model: diskonModel,
+              where: {
+                tanggal_awal: { [Op.lte]: new Date() },
+                tanggal_akhir: { [Op.gte]: new Date() }
+              },
+              required: false // Penting: agar tetap tampil meski tidak ada diskon
+            }
+          ],
+          required: false
+        }
+      ]
+    });
+
+    // Format ulang output sesuai permintaan
+    const formattedMenus = menus.map(menu => {
+      const diskonAktif = menu.menu_diskons?.[0]?.diskon;
+
+      const harga = menu.harga;
+      let hargaSetelahDiskon = null;
+      let infoDiskon = null;
+
+      if (diskonAktif) {
+        const presentase = diskonAktif.presentase_diskon;
+        hargaSetelahDiskon = parseFloat((harga * (1 - presentase)).toFixed(2));
+        infoDiskon = {
+          nama_diskon: diskonAktif.nama_diskon,
+          presentase_diskon: presentase,
+          tanggal_awal: diskonAktif.tanggal_awal,
+          tanggal_akhir: diskonAktif.tanggal_akhir,
+          harga_setelah_diskon: hargaSetelahDiskon
+        };
+      }
+
+      return {
+        id: menu.id,
+        nama_menu: menu.nama_menu,
+        harga,
+        stan: menu.stan,
+        ...(infoDiskon ? { diskon: infoDiskon } : {}) // hanya tambahkan jika ada
+      };
+    });
+
+    return response.json({
+      success: true,
+      currentPage: page,
+      totalItems: count,
+      totalPages: Math.ceil(count / size),
+      data: formattedMenus,
+      message: `Menu berhasil dimuat dengan pagination dan info diskon`
+    });
+
+  } catch (error) {
+    return response.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
+exports.getAllMenuByStan = async (request, response) => {
+  try {
     const token = request.headers.authorization?.split(" ")[1];
     if (!token) {
       return response.status(401).json({ success: false, message: "Token tidak ditemukan" });
     }
 
-    // Decode token dan ambil id_user
     const decoded = jwt.verify(token, secret);
     const id_user = decoded.id;
 
-    // Cari stan yang terkait dengan user ini
     const dataStan = await stanModel.findOne({ where: { id_user } });
     if (!dataStan) {
       return response.status(404).json({ success: false, message: "Stan tidak ditemukan untuk user ini" });
     }
 
     const id_stan = dataStan.id;
+    const page = parseInt(request.query.page) || 1;
+    const size = parseInt(request.query.size) || 10;
+    const offset = (page - 1) * size;
 
-    // Ambil menu hanya untuk stan terkait
-    const menus = await menuModel.findAll({
+    const { count, rows: menus } = await menuModel.findAndCountAll({
       where: { id_stan },
+      offset,
+      limit: size,
       include: [
         {
           model: stanModel,
@@ -41,12 +121,15 @@ exports.getAllMenu = async (request, response) => {
 
     return response.json({
       success: true,
-      data: [{
+      currentPage: page,
+      totalItems: count,
+      totalPages: Math.ceil(count / size),
+      data: {
         id_stan,
-        nama_stan: menus[0]?.stan?.nama_stan || dataStan.nama_stan || 'Unknown Stan',
+        nama_stan: dataStan.nama_stan,
         menus
-      }],
-      message: `Menus for the stan have been loaded`
+      },
+      message: `Menu berhasil dimuat dengan pagination`
     });
 
   } catch (error) {

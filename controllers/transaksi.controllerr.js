@@ -9,35 +9,35 @@ const jwt = require("jsonwebtoken");
 const secret = process.env.JWT_SECRET;
 
 // ========================= GET ALL TRANSAKSI =========================
-exports.getAllTransaksi = async (request, response) => {
-    try {
+// exports.getAllTransaksi = async (request, response) => {
+//     try {
         
-        let data = await transaksi.findAll({
-            include: [detail_transaksi, siswa, stan]
-        })
+//         let data = await transaksi.findAll({
+//             include: [detail_transaksi, siswa, stan]
+//         })
 
-        let dataWithTotal = data.map(trx => {
-            let totalHarga = trx.detail_transaksis.reduce((sum, item) => {
-                return sum + item.harga_beli * item.qty
-            }, 0)
-            return {
-                ...trx.toJSON(),
-                totalHarga
-            }
-        })
+//         let dataWithTotal = data.map(trx => {
+//             let totalHarga = trx.detail_transaksis.reduce((sum, item) => {
+//                 return sum + item.harga_beli * item.qty
+//             }, 0)
+//             return {
+//                 ...trx.toJSON(),
+//                 totalHarga
+//             }
+//         })
 
-        return response.json({
-            success: true,
-            data: dataWithTotal,
-            message: `All transactions have been loaded`
-        })
-    } catch (error) {
-        return response.json({
-            success: false,
-            message: error.message
-        })
-    }
-}
+//         return response.json({
+//             success: true,
+//             data: dataWithTotal,
+//             message: `All transactions have been loaded`
+//         })
+//     } catch (error) {
+//         return response.json({
+//             success: false,
+//             message: error.message
+//         })
+//     }
+// }
 
 exports.getAllRiwayatSiswa = async (req, res) => {
     const token = req.headers.authorization?.split(" ")[1];
@@ -66,8 +66,13 @@ exports.getAllRiwayatSiswa = async (req, res) => {
 
         const id_siswa = dataSiswa.id;
 
-        // Ambil semua transaksi milik siswa
-        const transaksiList = await transaksi.findAll({
+        // Ambil query parameter untuk pagination
+        const page = parseInt(req.query.page) || 1;
+        const size = parseInt(req.query.size) || 10;
+        const offset = (page - 1) * size;
+
+        // Ambil transaksi berdasarkan pagination
+        const { count, rows: transaksiList } = await transaksi.findAndCountAll({
             where: { id_siswa },
             include: [
                 {
@@ -78,7 +83,9 @@ exports.getAllRiwayatSiswa = async (req, res) => {
                     model: stan
                 }
             ],
-            order: [['tanggal', 'DESC']]
+            order: [['tanggal', 'DESC']],
+            offset: offset,
+            limit: size
         });
 
         if (transaksiList.length === 0) {
@@ -102,6 +109,9 @@ exports.getAllRiwayatSiswa = async (req, res) => {
         return res.status(200).json({
             success: true,
             totalPengeluaran,
+            currentPage: page,
+            totalItems: count,
+            totalPages: Math.ceil(count / size),
             transaksiList: transaksiWithTotal
         });
 
@@ -113,7 +123,7 @@ exports.getAllRiwayatSiswa = async (req, res) => {
             error: error.message
         });
     }
-}
+};
 
 exports.getRiwayatSiswaBulanan = async (req, res) => {
     const token = req.headers.authorization?.split(" ")[1];
@@ -141,7 +151,7 @@ exports.getRiwayatSiswaBulanan = async (req, res) => {
         }
 
         const id_siswa = dataSiswa.id;
-        const { bulan, tahun } = req.query;
+        const { bulan, tahun, page = 1, size = 10 } = req.query;
 
         // Validasi input bulan dan tahun
         if (!bulan || !tahun) {
@@ -151,8 +161,11 @@ exports.getRiwayatSiswaBulanan = async (req, res) => {
             });
         }
 
-        // Ambil transaksi
-        const transaksiList = await transaksi.findAll({
+        const limit = parseInt(size);
+        const offset = (parseInt(page) - 1) * limit;
+
+        // Ambil transaksi dengan pagination
+        const { count, rows: transaksiList } = await transaksi.findAndCountAll({
             where: {
                 id_siswa,
                 tanggal: {
@@ -171,7 +184,9 @@ exports.getRiwayatSiswaBulanan = async (req, res) => {
                     model: stan
                 }
             ],
-            order: [['tanggal', 'ASC']]
+            order: [['tanggal', 'ASC']],
+            offset,
+            limit
         });
 
         if (transaksiList.length === 0) {
@@ -193,6 +208,9 @@ exports.getRiwayatSiswaBulanan = async (req, res) => {
 
         return res.status(200).json({
             success: true,
+            currentPage: parseInt(page),
+            totalPages: Math.ceil(count / limit),
+            totalItems: count,
             totalPengeluaran,
             transaksiList: transaksiWithTotal
         });
@@ -205,7 +223,7 @@ exports.getRiwayatSiswaBulanan = async (req, res) => {
             error: error.message
         });
     }
-}
+};
 
 // ========================= FIND TRANSAKSI BY KEYWORD =========================
 exports.findTransaksi = async (request, response) => {
@@ -645,6 +663,59 @@ exports.cancelTransaksi = async (req, res) => {
     }
 };
 
+exports.deleteTransaksi = async (req, res) => {
+    const token = req.headers.authorization?.split(" ")[1];
+    if (!token) {
+        return res.status(401).json({ success: false, message: "Token tidak tersedia" });
+    }
+
+    try {
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+        const role = decoded.role;
+
+        const { id } = req.params;
+
+        // Temukan transaksi yang dimaksud
+        const trx = await transaksi.findByPk(id);
+        if (!trx) {
+            return res.status(404).json({ success: false, message: "Transaksi tidak ditemukan" });
+        }
+
+        // Temukan stan dari user jika rolenya adalah 'stan'
+        if (role === "stan") {
+            const dataStan = await stan.findOne({ where: { id_user } });
+            if (!dataStan) {
+                return res.status(403).json({ success: false, message: "Akses ditolak: bukan stan yang valid" });
+            }
+
+            // Pastikan transaksi tersebut milik stan tersebut
+            if (trx.id_stan !== dataStan.id) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Anda tidak memiliki izin untuk menghapus transaksi ini",
+                });
+            }
+        }
+
+        // Hapus semua detail transaksi terkait terlebih dahulu
+        await detail_transaksi.destroy({ where: { id_transaksi: trx.id } });
+
+        // Lalu hapus transaksi utamanya
+        await transaksi.destroy({ where: { id } });
+
+        return res.status(200).json({
+            success: true,
+            message: "Transaksi berhasil dihapus",
+        });
+    } catch (error) {
+        return res.status(500).json({
+            success: false,
+            message: error.message,
+        });
+    }
+};
+
 // ========================= GET BY SISWA =========================
 exports.getRekapBulanan = async (req, res) => {
     try {
@@ -770,70 +841,93 @@ exports.getAllPesananByBulan = async (req, res) => {
 // ========================= GET STATUS PESANAN BY SISWA =========================
 exports.getStatusPesananBySiswa = async (req, res) => {
     try {
-        const { id_siswa } = req.params
+        const token = req.headers.authorization?.split(" ")[1];
 
-        // Validasi apakah ID siswa ada
-        const siswaData = await siswa.findByPk(id_siswa)
-        if (!siswaData) {
-            return res.status(404).json({
+        if (!token) {
+            return res.status(401).json({
                 success: false,
-                message: `Siswa dengan ID ${id_siswa} tidak ditemukan`
-            })
+                message: "Token tidak ditemukan"
+            });
         }
 
-        // Ambil semua transaksi yang terkait dengan siswa tersebut
+        const decoded = jwt.verify(token, secret);
+        const id_user = decoded.id;
+
+        const siswaData = await siswa.findOne({ where: { id_user } });
+
+        if (!siswaData) {
+            return res.status(403).json({
+                success: false,
+                message: "Akses ditolak. Hanya siswa yang dapat mengakses pesanan ini"
+            });
+        }
+
+        const id_siswa = siswaData.id;
+        const { status } = req.params;
+
         const transaksiList = await transaksi.findAll({
             where: {
-                id_siswa
+                id_siswa,
+                status
             },
             include: [
                 {
-                  model: detail_transaksi,
-                  include: [menu]
+                    model: detail_transaksi,
+                    include: [menu]
                 },
                 siswa,
                 stan
-              ]  // Menyertakan detail transaksi dan stan terkait
-        })
+            ],
+            order: [['tanggal', 'DESC']]
+        });
 
-        // Jika tidak ada transaksi ditemukan
         if (transaksiList.length === 0) {
             return res.status(404).json({
                 success: false,
-                message: `Tidak ada pesanan ditemukan untuk siswa dengan ID ${id_siswa}`
-            })
+                message: `Tidak ada pesanan dengan status "${status}" ditemukan untuk siswa ini`
+            });
         }
 
-        // Ambil status untuk setiap transaksi
-        let transaksiWithStatus = transaksiList.map(trx => {
-            let totalHarga = trx.detail_transaksis.reduce((sum, item) => {
-                return sum + item.harga_beli * item.qty
-            }, 0)
-            return {
-                ...trx.toJSON(),
+        const transaksiWithStatus = transaksiList.map(trx => {
+            const totalHarga = trx.detail_transaksis.reduce((sum, item) => {
+                return sum + item.harga_beli * item.qty;
+            }, 0);
+
+            const trxJSON = trx.toJSON();
+            const formatted = {
+                ...trxJSON,
                 totalHarga,
-                statusPesanan: trx.status // Status pesanan yang ingin dilihat oleh siswa
+                statusPesanan: trx.status
+            };
+
+            // Hanya tampilkan alasan_batal jika status = 'dibatalkan'
+            if (status !== 'dibatalkan') {
+                delete formatted.alasan_batal;
             }
-        })
+
+            return formatted;
+        });
 
         res.status(200).json({
             success: true,
             data: transaksiWithStatus,
-            message: `Status pesanan untuk siswa dengan ID ${id_siswa} telah diambil`
-        })
+            message: `Status pesanan '${status}' berhasil diambil`
+        });
+
     } catch (error) {
         res.status(500).json({
             success: false,
             message: 'Gagal mengambil status pesanan',
             error: error.message
-        })
+        });
     }
-}
+};
 
 
 exports.getNotaSiswa = async (req, res) => {
     try {
-        const { id } = req.params;
+        const id = parseInt(req.params.id); // pastikan integer
+        console.log("Mencari transaksi dengan ID:", id);
 
         const nota = await transaksi.findOne({
             where: { id },
@@ -847,11 +941,16 @@ exports.getNotaSiswa = async (req, res) => {
             ]
         });
 
-        if (!nota) {
+        if (!nota || nota.id !== id) {
+            console.warn(`Transaksi dengan ID ${id} tidak ditemukan atau tidak cocok.`);
             return res.status(404).json({ success: false, message: 'Transaksi tidak ditemukan' });
         }
 
-        const totalHarga = nota.detail_transaksis.reduce((sum, item) => sum + item.menu.harga * item.qty, 0);
+        console.log(`Transaksi ditemukan untuk siswa ${nota.siswa.nama_siswa} di stan ${nota.stan.nama_stan}`);
+
+        const totalHarga = nota.detail_transaksis.reduce((sum, item) => {
+            return sum + item.menu.harga * item.qty;
+        }, 0);
 
         const today = new Date(nota.tanggal);
         const diskonData = await diskon.findOne({
@@ -876,6 +975,7 @@ exports.getNotaSiswa = async (req, res) => {
 
         const totalSetelahDiskon = totalHarga - potonganDiskon;
 
+        // Hitung tinggi kertas berdasarkan jumlah baris
         const barisTetap = 16;
         const barisDetail = nota.detail_transaksis.length;
         const totalBaris = barisTetap + barisDetail;
@@ -887,12 +987,10 @@ exports.getNotaSiswa = async (req, res) => {
             margin: 30
         });
 
-        // Simpan ke file
         const filename = `nota_${nota.id}.pdf`;
         const folderPath = path.join(__dirname, '../nota');
         const filePath = path.join(folderPath, filename);
 
-        // Buat folder jika belum ada
         if (!fs.existsSync(folderPath)) {
             fs.mkdirSync(folderPath, { recursive: true });
         }
@@ -905,6 +1003,7 @@ exports.getNotaSiswa = async (req, res) => {
         doc.pipe(res);
         doc.pipe(fileStream);
 
+        // Header nota
         doc.font('Courier').fontSize(21);
         doc.text(nota.stan.nama_stan.toUpperCase(), { align: 'center' });
         doc.text('==============================', { align: 'center' }).moveDown(0.3);
@@ -915,6 +1014,7 @@ exports.getNotaSiswa = async (req, res) => {
         doc.text('No  Nama          QTY        Harga         Total');
         doc.text('-------------------------------------------------');
 
+        // Detail transaksi
         nota.detail_transaksis.forEach((item, idx) => {
             const no = String(idx + 1).padEnd(3);
             const nama = item.menu.nama_menu.slice(0, 13).padEnd(13);
@@ -924,6 +1024,7 @@ exports.getNotaSiswa = async (req, res) => {
             doc.text(`${no} ${nama} ${qty}  ${harga} ${subtotal}`);
         });
 
+        // Total dan diskon
         doc.text('-------------------------------------------------');
         doc.text(`                             Subtotal : Rp ${totalHarga.toLocaleString('id-ID').padStart(2)}`);
         if (presentaseDiskon > 0) {
@@ -940,7 +1041,7 @@ exports.getNotaSiswa = async (req, res) => {
         doc.end();
 
     } catch (error) {
-        console.error(error);
+        console.error("Gagal mengambil nota:", error);
         res.status(500).json({
             success: false,
             message: 'Gagal mengambil nota transaksi',

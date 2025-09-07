@@ -31,8 +31,16 @@ exports.getAlldiskon = async (request, response) => {
             });
         }
 
-        const diskons = await diskonModel.findAll({
-            where: { id_stan: stan.id }
+        // Ambil query params untuk pagination
+        const page = parseInt(request.query.page) || 1;
+        const size = parseInt(request.query.size) || 5;
+        const offset = (page - 1) * size;
+
+        // Dapatkan data diskon dengan pagination
+        const { count, rows: diskons } = await diskonModel.findAndCountAll({
+            where: { id_stan: stan.id },
+            offset,
+            limit: size
         });
 
         if (diskons.length === 0) {
@@ -44,6 +52,9 @@ exports.getAlldiskon = async (request, response) => {
 
         return response.json({
             success: true,
+            currentPage: page,
+            totalItems: count,
+            totalPages: Math.ceil(count / size),
             data: diskons,
             message: `Semua diskon untuk stan '${stan.nama_stan}' telah dimuat`,
         });

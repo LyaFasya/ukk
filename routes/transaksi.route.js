@@ -12,10 +12,11 @@ app.put("/:id", authorize, checkRole(["admin_stan"]), transaksiController.update
 app.put ("/:id/cancel", authorize, checkRole(["siswa"]), transaksiController.cancelTransaksi)
 app.get("/riwayat/all", authorize, checkRole(["siswa"]), transaksiController.getAllRiwayatSiswa)
 app.get("/riwayat", authorize, checkRole(["siswa"]), transaksiController.getRiwayatSiswaBulanan)
-app.get("/:id_siswa", authorize, checkRole(["siswa"]), transaksiController.getStatusPesananBySiswa)
+app.get("/:status", authorize, checkRole(["siswa"]), transaksiController.getStatusPesananBySiswa)
 app.get("/nota/:id", authorize, checkRole(["siswa"]),transaksiController.getNotaSiswa)
 app.post("/", authorize, checkRole(["siswa"]), transaksiController.addTransaksi)
-app.get("/search/:keyword", authorize, checkRole(["admin_stan","siswa"]), transaksiController.findTransaksi)
+app.get("/search/:keyword", authorize, checkRole(["admin_stan"]), transaksiController.findTransaksi)
+app.delete("/:id", authorize, checkRole(["admin_stan"]), transaksiController.deleteTransaksi)
 
 
 

@@ -5,7 +5,8 @@ const {authorize, checkRole} = require("../middleware/auth")
 
 app.use(express.json())
 
-app.get("/", authorize, checkRole(["admin_stan","siswa"]), menuController.getAllMenu)
+app.get("/all", authorize, checkRole(["siswa"]), menuController.getAllMenuBySiswa)
+app.get("/", authorize, checkRole(["admin_stan"]), menuController.getAllMenuByStan)
 app.post("/", authorize, checkRole(["admin_stan"]), menuController.addMenu)
 app.get("/search/:keyword", authorize, checkRole(["admin_stan","siswa"]), menuController.findMenu)
 app.get("/:id", authorize, checkRole(["admin_stan","siswa"]), menuController.getMenubyid)

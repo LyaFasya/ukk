@@ -3,7 +3,6 @@ const app = express()
 app.use(express.json());
 const userController = require(`../controllers/user.controller`)
 
-// Authorize 
 // app.get("/", userController.getAllUser)
 // app.get("/:key", userController.findUser)
 // app.post("/", userController.addUser)

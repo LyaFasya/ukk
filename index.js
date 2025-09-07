@@ -11,7 +11,8 @@ const PORT = 8000
 const cors = require(`cors`)
 
 /** open CORS policy */
-app.use(cors())
+app.use(cors());
+app.use(express.urlencoded({ extended: true })); 
 
 /** define all routes */
 // const userRoute = require(`./routes/user.route`)
@@ -32,7 +33,9 @@ app.use(`/diskon`, diskonRoute)
 app.use(`/menu_diskon`, menu_diskonRoute)
 app.use(`/transaksi`, transaksiRoute)
 app.use(`/login`, authRoute)
-app.use(express.static(__dirname))
+
+app.use(express.json());
+app.use(express.static(__dirname));
 
 /** run server based on defined port */
 app.listen(PORT, () => {
